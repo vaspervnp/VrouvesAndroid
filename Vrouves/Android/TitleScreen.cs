@@ -42,6 +42,9 @@ public sealed class TitleScreen : Screen
         ("dif", Data.T("dif" + Data.Difficulty)),
         ("lang", Data.T("language")),
         ("music", Data.MusicOn ? Data.T("music") : Data.T("music_off")),
+#if FREE
+        .. (Ads.PrivacyOptionsRequired ? new[] { ("privacy", Data.T("privacy")) } : []),
+#endif
     ];
 
     void Activate(string id)
@@ -73,6 +76,11 @@ public sealed class TitleScreen : Screen
             case "music":
                 Sfx.ToggleMusic();
                 break;
+#if FREE
+            case "privacy":
+                Ads.ShowPrivacyOptions();
+                break;
+#endif
             case "ok":
                 EntryDone();
                 break;

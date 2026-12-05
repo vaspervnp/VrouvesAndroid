@@ -16,6 +16,20 @@
     <!-- SoundPool and MediaPlayer read the sounds straight out of the APK -->
     <AndroidStoreUncompressedFileExtensions>.wav;.ogg</AndroidStoreUncompressedFileExtensions>
   </PropertyGroup>
+  <!-- Let's Go For Vrouves Free: the same game with AdMob ads, its own app on Google Play.
+       Built with -p:Free=true (tools/build.sh Release free); Directory.Build.props keeps its
+       bin/ and obj/ apart from the paid app's. -->
+  <PropertyGroup Condition="'$(Free)' == 'true'">
+    <ApplicationId>com.revive8bit.vrouves.free</ApplicationId>
+    <ApplicationTitle>Let's Go For Vrouves Free</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.1</ApplicationDisplayVersion>
+    <DefineConstants>$(DefineConstants);FREE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Free)' == 'true'">
+    <PackageReference Include="Xamarin.GooglePlayServices.Ads" Version="125.5.0" />
+    <PackageReference Include="Xamarin.Google.UserMessagingPlatform" Version="4.0.0.4" />
+  </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <!-- an APK to install, and a bundle for Google Play -->
     <AndroidPackageFormats>apk;aab</AndroidPackageFormats>

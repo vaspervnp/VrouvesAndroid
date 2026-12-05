@@ -208,6 +208,7 @@ public static class Data
         ["language"] = ["Ελληνικά", "English"],
         ["music"] = ["Music: ON", "Μουσική: ΝΑΙ"],
         ["music_off"] = ["Music: OFF", "Μουσική: ΟΧΙ"],
+        ["privacy"] = ["Privacy options", "Επιλογές απορρήτου"],
         ["dif0"] = ["Difficulty: Medium - 3 lives", "Δυσκολία: Μέτρια - 3 ζωές"],
         ["dif1"] = ["Difficulty: Hard - 2 lives", "Δυσκολία: Δύσκολη - 2 ζωές"],
         ["dif2"] = ["Difficulty: Hardest - no lives", "Δυσκολία: Πολύ δύσκολη - 0 ζωές"],

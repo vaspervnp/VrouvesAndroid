@@ -73,6 +73,37 @@ tools/run_emulator.sh Release --ei stage 8
 A Debug build logs its frame rate and drawing time every three seconds
 (`adb logcat -s VrouvesPerf`).
 
+## Let's Go For Vrouves Free
+
+The same game, all twenty stages, free with ads: its own app on Google Play,
+`com.revive8bit.vrouves.free`, named "Let's Go For Vrouves Free" ("Vrouves Free" /
+"Βρούβες Free" under the icon). It is built from the same sources with `-p:Free=true`:
+
+```bash
+tools/build.sh Release free      # build/VrouvesFree-Release.apk and .aab
+tools/run_emulator.sh Release free
+```
+
+In Visual Studio, add `-p:Free=true` to the build (or `<Free>true</Free>` to the project
+for a while). The Free build defines `FREE`, takes its packages (Google Mobile Ads and
+Google's User Messaging Platform) and builds into `bin/free/` and `obj/free/`
+(`Vrouves/Directory.Build.props`), so the paid app has no ads code at all.
+
+`Vrouves/Android/Ads.cs` does the ads:
+
+* an AdMob adaptive banner in a black strip under the game on every screen (the game is
+  scaled into the space above it, a little apart from the map's bottom row);
+* first Google's consent message (UMP), where the law asks for it; ads are requested only
+  once it allows them, and the title screen then has a **Privacy options** item;
+* ads rated PG at most;
+* a Debug build shows Google's test banner, a Release the real unit
+  (`ca-app-pub-4960483370558014/9505983482`, app `ca-app-pub-4960483370558014~6594760012`).
+  `adb logcat -s VrouvesAds` tells whether the banner loaded.
+
+Its store listing and Play Console answers are in `store/listing-free.md`, its privacy
+policy in `docs/privacy-free.html`. In AdMob, a GDPR message must still be made under
+Privacy & messaging for the consent form to show.
+
 ## Playing
 
 | Touch | Action |

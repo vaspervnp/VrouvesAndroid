@@ -6,7 +6,7 @@ using Android.Window;
 
 namespace Vrouves;
 
-[Activity(Label = "@string/app_name", MainLauncher = true, Exported = true, Theme = "@style/VrouvesTheme",
+[Activity(Label = MainActivity.LABEL, MainLauncher = true, Exported = true, Theme = "@style/VrouvesTheme",
     Icon = "@mipmap/icon", RoundIcon = "@mipmap/icon",
     ScreenOrientation = ScreenOrientation.SensorLandscape, LaunchMode = LaunchMode.SingleTask,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout |
@@ -14,6 +14,11 @@ namespace Vrouves;
         ConfigChanges.Navigation | ConfigChanges.UiMode | ConfigChanges.Density)]
 public class MainActivity : Activity
 {
+#if FREE
+    public const string LABEL = "@string/app_name_free";
+#else
+    public const string LABEL = "@string/app_name";
+#endif
     App app = null!;
     GameView view = null!;
     BackCallback? back;
@@ -39,7 +44,12 @@ public class MainActivity : Activity
         else
             app.Start();
         view = new GameView(this, app);
+#if FREE
+        SetContentView(Ads.Wrap(this, view));
+        Ads.Start(this);
+#else
         SetContentView(view);
+#endif
         view.RequestFocus();
         if (OperatingSystem.IsAndroidVersionAtLeast(33))
         {
@@ -66,12 +76,18 @@ public class MainActivity : Activity
         HideSystemBars();
         Sfx.OnAppResume();
         view.Resume();
+#if FREE
+        Ads.Resume();
+#endif
     }
 
     protected override void OnPause()
     {
         app.Screen.AppPaused();
         view.Pause();
+#if FREE
+        Ads.Pause();
+#endif
         Sfx.OnAppPause();
         base.OnPause();
     }
@@ -87,6 +103,9 @@ public class MainActivity : Activity
     {
         if (back != null && OperatingSystem.IsAndroidVersionAtLeast(33))
             OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(back);
+#if FREE
+        Ads.Destroy();
+#endif
         base.OnDestroy();
     }
 

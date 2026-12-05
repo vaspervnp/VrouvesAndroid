@@ -1,0 +1,11 @@
+<Project>
+  <!-- The Free app (-p:Free=true) builds into bin/free/ and obj/free/, so its NuGet packages
+       (AdMob) and outputs never mix with the paid app's; neither globs the other's files. -->
+  <PropertyGroup Condition="'$(Free)' == 'true'">
+    <BaseOutputPath>bin\free\</BaseOutputPath>
+    <BaseIntermediateOutputPath>obj\free\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>
