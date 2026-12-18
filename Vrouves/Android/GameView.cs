@@ -17,6 +17,8 @@ public sealed class GameView : View
     float scale = 1f, offX, offY;
     float safeL, safeT, safeR, safeB;
     int pointer = -1;
+    bool pinching;                              // two fingers down: zoom and pan
+    float pinchX, pinchY, pinchD;
     double perfT, perfDraw;
     int perfFrames;
 
@@ -115,15 +117,38 @@ public sealed class GameView : View
         if (e == null)
             return false;
         var s = app.Screen;
-        // one finger at a time: the first one down
+        // one finger at a time (the first one down); a second one turns it into a pinch, and
+        // after a pinch nothing more happens until every finger is lifted
         switch (e.ActionMasked)
         {
             case MotionEventActions.Down:
+                pinching = false;
                 pointer = e.GetPointerId(0);
                 s.Down((e.GetX(0) - offX) / scale, (e.GetY(0) - offY) / scale);
                 break;
+            case MotionEventActions.PointerDown:
+                if (!pinching && e.PointerCount >= 2)
+                {
+                    if (pointer >= 0)
+                        s.Cancel();
+                    pointer = -1;
+                    pinching = true;
+                    Spread(e, out pinchX, out pinchY, out pinchD);
+                }
+                break;
             case MotionEventActions.Move:
             {
+                if (pinching)
+                {
+                    if (e.PointerCount < 2)
+                        break;
+                    Spread(e, out float x, out float y, out float d);
+                    s.Pinch(pinchX, pinchY, x, y, pinchD > 1 && d > 1 ? d / pinchD : 1f);
+                    pinchX = x;
+                    pinchY = y;
+                    pinchD = d;
+                    break;
+                }
                 int i = e.FindPointerIndex(pointer);
                 if (i >= 0)
                     s.Move((e.GetX(i) - offX) / scale, (e.GetY(i) - offY) / scale);
@@ -132,6 +157,17 @@ public sealed class GameView : View
             case MotionEventActions.PointerUp:
             case MotionEventActions.Up:
             {
+                if (pinching)
+                {
+                    if (e.ActionMasked == MotionEventActions.Up)
+                        pinching = false;
+                    else if (e.PointerCount > 2)
+                    {
+                        // one of three or more fingers lifted: go on with the two left
+                        Spread(e, out pinchX, out pinchY, out pinchD, e.ActionIndex);
+                    }
+                    break;
+                }
                 int i = e.ActionIndex;
                 if (e.GetPointerId(i) == pointer)
                 {
@@ -141,11 +177,26 @@ public sealed class GameView : View
                 break;
             }
             case MotionEventActions.Cancel:
+                pinching = false;
                 pointer = -1;
                 s.Cancel();
                 break;
         }
         return true;
+    }
+
+    /// <summary>the centre of the first two fingers (leaving out the one at index skip) and
+    /// the distance between them, in the screen's units</summary>
+    void Spread(MotionEvent e, out float cx, out float cy, out float d, int skip = -1)
+    {
+        int a = skip == 0 ? 1 : 0, b = a + 1;
+        if (b == skip)
+            b++;
+        float ax = (e.GetX(a) - offX) / scale, ay = (e.GetY(a) - offY) / scale;
+        float bx = (e.GetX(b) - offX) / scale, by = (e.GetY(b) - offY) / scale;
+        cx = (ax + bx) / 2;
+        cy = (ay + by) / 2;
+        d = MathF.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
     }
 
     public override bool OnKeyDown(Keycode keyCode, KeyEvent? e)

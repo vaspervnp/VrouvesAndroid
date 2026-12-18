@@ -6,16 +6,19 @@ namespace Vrouves;
 /// <summary>A stage on screen: the map with the defenders, the invaders and the shots, a bar
 /// on top (stage, wave, countdown, score, lives, vrouves, sacks) and a panel on the right
 /// with the defender cards and the Next wave, Speed and Pause buttons. Touch a tile and hold
-/// to see the range, lift to build; touch a defender, then again, to sell it.</summary>
+/// to see the range, lift to build; touch a defender, then again, to sell it. Two fingers
+/// zoom the map in and out and move it; zoomed in, one finger dragged also moves it.</summary>
 public sealed class GameScreen : Screen
 {
     const float CELL = Stage.CELL;
     const float K = Stage.K;
     const float PF_W = Stage.PF_W;
     const float PF_H = Stage.PF_H;
-    const float TOP = 64f;
+    const float TOP = 112f;
     const float SPR = 0.5f;                     // sprite pictures are 128 px per cell
-    const float PANEL_MIN = 340f, PANEL_MAX = 800f;
+    const float PANEL_MIN = 560f, PANEL_MAX = 800f;  // at least three defender cards across
+    const float ZOOM_MAX = 2.5f;
+    const float PAN_START = 20f;                // how far a finger goes before it drags the map
 
     public override float DesignH => TOP + PF_H;
     public override float MinW => PF_W + PANEL_MIN;
@@ -48,6 +51,10 @@ public sealed class GameScreen : Screen
     float endWait;
     bool hasLeft;
     float tickAcc, alpha, time;
+    // the zoom: the map is drawn zoom times bigger, from the point (camX, camY) of it
+    float zoom = 1f, camX, camY;
+    bool panning;                               // zoomed in, a finger dragging the map
+    float downX, downY, lastX, lastY;
     string pressed = "";
     readonly Dictionary<string, (float x, float y, float w, float h)> buttons = [];
     readonly List<(float y, int kind, object o)> items = [];
@@ -124,8 +131,35 @@ public sealed class GameScreen : Screen
 
     bool InField(float x, float y) => x >= FX && x < FX + PF_W && y >= FY && y < FY + PF_H;
 
+    /// <summary>the tile under a point of the screen, through the zoom</summary>
     Point CellAt(float x, float y) =>
-        new(Math.Clamp((int)((x - FX) / CELL), 0, Data.COLS - 1), Math.Clamp((int)((y - FY) / CELL), 0, Data.ROWS - 1));
+        new(Math.Clamp((int)((camX + (x - FX) / zoom) / CELL), 0, Data.COLS - 1),
+            Math.Clamp((int)((camY + (y - FY) / zoom) / CELL), 0, Data.ROWS - 1));
+
+    /// <summary>zoom to z (1 to ZOOM_MAX) keeping the map's point under (ax, ay) of the screen
+    /// under (bx, by)</summary>
+    void ZoomTo(float z, float ax, float ay, float bx, float by)
+    {
+        float mx = camX + (ax - FX) / zoom, my = camY + (ay - FY) / zoom;
+        zoom = Math.Clamp(z, 1f, ZOOM_MAX);
+        if (zoom < 1.03f)
+            zoom = 1f;
+        camX = mx - (bx - FX) / zoom;
+        camY = my - (by - FY) / zoom;
+        ClampCam();
+    }
+
+    void ClampCam()
+    {
+        camX = Math.Clamp(camX, 0, PF_W - PF_W / zoom);
+        camY = Math.Clamp(camY, 0, PF_H - PF_H / zoom);
+    }
+
+    public override void Pinch(float cx0, float cy0, float cx1, float cy1, float factor)
+    {
+        Layout();
+        ZoomTo(zoom * factor, cx0, cy0, cx1, cy1);
+    }
 
     public override void Down(float x, float y)
     {
@@ -149,13 +183,34 @@ public sealed class GameScreen : Screen
             holding = true;
             cursorOn = true;
             cursor = CellAt(x, y);
+            downX = lastX = x;
+            downY = lastY = y;
         }
     }
 
     public override void Move(float x, float y)
     {
+        if (panning)
+        {
+            camX -= (x - lastX) / zoom;
+            camY -= (y - lastY) / zoom;
+            ClampCam();
+            lastX = x;
+            lastY = y;
+            return;
+        }
         if (!holding)
             return;
+        if (zoom > 1f && MathF.Abs(x - downX) + MathF.Abs(y - downY) > PAN_START)
+        {
+            // zoomed in, a finger that travels drags the map and builds nothing
+            panning = true;
+            holding = false;
+            cursorOn = false;
+            lastX = x;
+            lastY = y;
+            return;
+        }
         if (InField(x, y))
         {
             var c = CellAt(x, y);
@@ -170,6 +225,7 @@ public sealed class GameScreen : Screen
     public override void Up(float x, float y)
     {
         pressed = "";
+        panning = false;
         if (!holding)
             return;
         holding = false;
@@ -184,6 +240,7 @@ public sealed class GameScreen : Screen
     public override void Cancel()
     {
         holding = false;
+        panning = false;
         pressed = "";
     }
 
@@ -284,6 +341,15 @@ public sealed class GameScreen : Screen
             case Keycode.F:
                 speed = 1 + speed % 3;
                 break;
+            case Keycode.Plus or Keycode.Equals or Keycode.NumpadAdd or Keycode.ButtonR2:
+            case Keycode.Minus or Keycode.NumpadSubtract or Keycode.ButtonL2:
+            {
+                // zoom in or out around the cursor
+                var (px, py) = (FX + (cursor.X * CELL + CELL / 2 - camX) * zoom, FY + (cursor.Y * CELL + CELL / 2 - camY) * zoom);
+                bool zin = k is Keycode.Plus or Keycode.Equals or Keycode.NumpadAdd or Keycode.ButtonR2;
+                ZoomTo(zin ? zoom * 1.25f : zoom / 1.25f, px, py, px, py);
+                break;
+            }
             case Keycode.ButtonL1:
                 Cycle(-1);
                 break;
@@ -303,6 +369,11 @@ public sealed class GameScreen : Screen
     {
         cursor = new Point(Math.Clamp(cursor.X + dc, 0, Data.COLS - 1), Math.Clamp(cursor.Y + dr, 0, Data.ROWS - 1));
         cursorOn = true;
+        // zoomed in, the map follows the cursor
+        float vw = PF_W / zoom, vh = PF_H / zoom, cx = cursor.X * CELL, cy = cursor.Y * CELL;
+        camX = Math.Clamp(camX, cx + CELL - vw, cx);
+        camY = Math.Clamp(camY, cy + CELL - vh, cy);
+        ClampCam();
         Sfx.Play("move");
     }
 
@@ -370,9 +441,21 @@ public sealed class GameScreen : Screen
             sx = MathF.Sin(time * 60f) * st.Shake * 6f;
             sy = MathF.Cos(time * 47f) * st.Shake * 6f;
         }
+        // the map, through the zoom
+        bool zoomed = zoom > 1f;
+        if (zoomed)
+        {
+            g.C.Save();
+            g.C.ClipRect(FX, FY, FX + PF_W, FY + PF_H);
+            g.C.Translate(FX, FY);
+            g.C.Scale(zoom, zoom);
+            g.C.Translate(-FX - camX, -FY - camY);
+        }
         g.Image(bg, FX + sx, FY + sy, PF_W, PF_H);
         DrawCursor(g);
         DrawWorld(g);
+        if (zoomed)
+            g.C.Restore();
         DrawTopBar(g);
         DrawPanel(g);
         DrawBanner(g);
@@ -509,7 +592,7 @@ public sealed class GameScreen : Screen
             if (f.Kind == "text")
             {
                 float t = 1f - f.Life / f.Total;
-                g.Text(FX + f.X, FY + f.Y - t * 34f, f.Text, 28, Col.Alpha(f.Col, f.Life * 2.5f), Align.Center, -1, g.Title, 6,
+                g.Text(FX + f.X, FY + f.Y - t * 40f, f.Text, 44, Col.Alpha(f.Col, f.Life * 2.5f), Align.Center, -1, g.Title, 8,
                     Col.Alpha(Col.BLACK, Math.Clamp(f.Life * 2.5f, 0, 1) * 0.85f));
             }
     }
@@ -681,35 +764,50 @@ public sealed class GameScreen : Screen
     void DrawTopBar(Gfx g)
     {
         g.Rect(-ExtL, oy, W + ExtL + ExtR, TOP, Col.BAR);
-        g.Rect(-ExtL, oy + TOP - 3, W + ExtL + ExtR, 3, Col.GOLD);
-        float by = oy + 44;
-        // left to right: stage, wave, countdown, speed
-        float x = ox + 16;
-        x += g.Text(x, by, Data.StageText(st.StageNo, 0), 26, Col.GOLD, Align.Left, -1, g.Title) + 28;
-        x += g.Text(x, by, $"{Data.T("wave")} {st.WaveNum}/{Data.NUM_WAVES}", 28, Col.WHITE) + 22;
+        g.Rect(-ExtL, oy + TOP - 4, W + ExtL + ExtR, 4, Col.GOLD);
+        string stage = Data.StageText(st.StageNo, 0);
+        string wave = $"{Data.T("wave")} {st.WaveNum}/{Data.NUM_WAVES}";
         string cd = st.WaveActive ? Data.T("go") : Data.T("next_in", st.CdSec);
-        x += g.Text(x, by, cd, 28, st.WaveActive ? Col.OK : 0xFF99D9FF) + 18;
+        string lives = $"{Data.T("lives")} {st.Lives}", score = $"{Data.T("score")} {st.Score:D5}";
+        // the text is as big as fits across: measured with the widest the changing parts get,
+        // so it keeps its size through the stage
+        const float F = 52f, BAR = 300f;
+        float need = 32 + g.Width(stage, F, g.Title) + 40 + g.Width($"{Data.T("wave")} 10/10", F) + 32
+            + Math.Max(g.Width(Data.T("next_in", 88), F), g.Width(Data.T("go"), F)) + 28 + g.Width("x3", F)
+            + 48 + g.Width($"{Data.T("lives")} 9", F) + 40 + g.Width(Data.T("score") + " 00000", F)
+            + 36 + g.Width("8888", F * 1.15f) + 110 + BAR;
+        float k = Math.Min(1f, (PF_W + pw) / need), f = F * k;
+        float by = oy + (TOP - 4) / 2 + f * 0.36f;
+        // left to right: stage, wave, countdown, speed
+        float x = ox + 16 * k;
+        x += g.Text(x, by, stage, f, Col.GOLD, Align.Left, -1, g.Title) + 40 * k;
+        x += g.Text(x, by, wave, f, Col.WHITE) + 32 * k;
+        x += g.Text(x, by, cd, f, st.WaveActive ? Col.OK : 0xFF99D9FF) + 28 * k;
         if (speed > 1)
-            g.Text(x, by, $"x{speed}", 28, Col.GOLD);
+            g.Text(x, by, $"x{speed}", f, Col.GOLD);
         // right to left: the sacks bar, vrouves, lives, score
-        float rx = ox + PF_W + pw - 16 - 200;
+        float bw = BAR * k, bh = 64 * k, bt = oy + (TOP - 4 - bh) / 2;
+        float rx = ox + PF_W + pw - 16 * k - bw;
         uint hpcol = st.Hp < 30 ? Col.BAD : Col.WHITE;
-        g.RoundRect(rx, oy + 14, 200, 34, 6, 0x80000000);
-        g.RoundRect(rx + 3, oy + 17, 194 * st.Hp / 100f, 28, 5, Col.Lerp(Col.OK, Col.BAD, 1f - st.Hp / 100f));
-        g.Text(rx, oy + 41, $"{Data.T("hp")} {st.Hp}", 22, hpcol, Align.Center, 200, null, 4);
-        rx -= 24;
-        rx -= g.Text(rx, by, $"{st.Funds}", 32, Col.GOLD, Align.Right);
-        g.Sprite("sack_full", rx - 26, oy + 60, 0.3f);
-        rx -= 78;
-        rx -= g.Text(rx, by, $"{Data.T("lives")} {st.Lives}", 28, 0xFFFF99CC, Align.Right) + 28;
-        g.Text(rx, by, $"{Data.T("score")} {st.Score:D5}", 28, Col.WHITE, Align.Right);
+        g.RoundRect(rx, bt, bw, bh, 10 * k, 0x80000000);
+        g.RoundRect(rx + 4 * k, bt + 4 * k, (bw - 8 * k) * st.Hp / 100f, bh - 8 * k, 8 * k, Col.Lerp(Col.OK, Col.BAD, 1f - st.Hp / 100f));
+        g.Text(rx, bt + bh / 2 + 40 * k * 0.36f, $"{Data.T("hp")} {st.Hp}", 40 * k, hpcol, Align.Center, bw, null, 5 * k);
+        rx -= 36 * k;
+        rx -= g.Text(rx, by, $"{st.Funds}", f * 1.15f, Col.GOLD, Align.Right);
+        g.Sprite("sack_full", rx - 40 * k, oy + (TOP - 4) / 2 + 34 * k, 0.45f * k);
+        rx -= 110 * k;
+        rx -= g.Text(rx, by, lives, f, 0xFFFF99CC, Align.Right) + 40 * k;
+        g.Text(rx, by, score, f, Col.WHITE, Align.Right);
         if (st.Msg != "")
         {
-            float w = g.Width(st.Msg, 28) + 48;
-            float mx = FX + PF_W / 2 - w / 2, my = FY + 12;
-            g.RoundRect(mx, my, w, 50, 10, 0xE61A40BF);
-            g.RoundRectLine(mx, my, w, 50, 10, Col.GOLD, 2.5f);
-            g.Text(mx, my + 35, st.Msg, 28, Col.WHITE, Align.Center, w);
+            float ms = 48;
+            while (ms > 24 && g.Width(st.Msg, ms) + 64 > PF_W - 40)
+                ms--;
+            float w = g.Width(st.Msg, ms) + 64;
+            float mx = FX + PF_W / 2 - w / 2, my = FY + 16;
+            g.RoundRect(mx, my, w, ms * 1.7f, 14, 0xE61A40BF);
+            g.RoundRectLine(mx, my, w, ms * 1.7f, 14, Col.GOLD, 3f);
+            g.Text(mx, my + ms * 1.7f / 2 + ms * 0.36f, st.Msg, ms, Col.WHITE, Align.Center, w);
         }
     }
 
@@ -717,49 +815,64 @@ public sealed class GameScreen : Screen
     {
         float x0 = PX, y0 = FY;
         g.Rect(x0, y0, pw + ExtR + (W - x0 - pw), PF_H, Col.BAR);
-        g.Rect(x0, y0, 3, PF_H, Col.GOLD);
-        // the defender cards: three to a row on a wide panel, two on a narrow one
-        const float gap = 10f;
-        int per = pw >= 560 ? 3 : 2, rows = (Data.TOWER_ORDER.Length + per - 1) / per;
-        float ch = per == 3 ? 118f : 96f, ssc = 0.56f * ch / 118f;
-        float cw = (pw - 3 - gap * (per + 1)) / per;
+        g.Rect(x0, y0, 4, PF_H, Col.GOLD);
+        const float gap = 12f, BH = 104f, INFO_MIN = 150f;
+        bool wide = pw >= 560;
+        float bw = pw - 4 - gap * 2, bx = x0 + 4 + gap;
+        // the buttons at the bottom: Next wave, Speed and Pause in a row on a wide panel;
+        // Next wave above Speed and Pause on a narrower one
+        float btnTop;
+        if (pw >= 700)
+        {
+            btnTop = y0 + PF_H - gap - BH;
+            float nw = bw * 0.42f, hw = (bw - nw - gap * 2) / 2;
+            NextButton(g, bx, btnTop, nw, BH);
+            SpeedPause(g, bx + nw + gap, btnTop, hw, BH);
+        }
+        else
+        {
+            float byPause = y0 + PF_H - gap - BH;
+            btnTop = byPause - gap - BH;
+            NextButton(g, bx, btnTop, bw, BH);
+            SpeedPause(g, bx, byPause, (bw - gap) / 2, BH);
+        }
+        // the defender cards, as big as the room above the info lets them be: three to a row
+        // on a wide panel, two on a narrow one
+        int per = wide ? 3 : 2, rows = (Data.TOWER_ORDER.Length + per - 1) / per;
+        float cw = (pw - 4 - gap * (per + 1)) / per;
+        float ch = Math.Clamp((btnTop - gap - INFO_MIN - y0 - gap) / rows - gap, 80f, 200f);
+        float k = Math.Min(ch / 192f, cw / 230f);
         for (int i = 0; i < Data.TOWER_ORDER.Length; i++)
         {
             int type = Data.TOWER_ORDER[i];
             var tt = Data.TTYPES[type];
-            float cx = x0 + 3 + gap + (i % per) * (cw + gap), cy = y0 + gap + (i / per) * (ch + gap);
+            float cx = x0 + 4 + gap + (i % per) * (cw + gap), cy = y0 + gap + (i / per) * (ch + gap);
             string key = "def" + type;
             buttons[key] = (cx, cy, cw, ch);
             bool unlocked = st.Has(type), afford = st.Funds >= tt.Cost, sel = type == st.Selected;
-            g.RoundRect(cx, cy, cw, ch, 12, sel ? 0xFF267340 : pressed == key ? 0xFF524C73 : 0xFF403859);
-            g.RoundRectLine(cx, cy, cw, ch, 12, sel ? Col.GOLD : 0x40FFFFFF, sel ? 4f : 2f);
-            float sprX = cx + Math.Min(cw * 0.3f, 70f);
+            g.RoundRect(cx, cy, cw, ch, 16, sel ? 0xFF267340 : pressed == key ? 0xFF524C73 : 0xFF403859);
+            g.RoundRectLine(cx, cy, cw, ch, 16, sel ? Col.GOLD : 0x40FFFFFF, sel ? 5f : 2.5f);
+            // the name along the bottom, the defender above it on the left, the cost top right
+            float nameH = 52 * k, feet = cy + ch - nameH, ssc = (ch - nameH - 8) / 200f;
+            float sprX = cx + Math.Min(cw * 0.3f, 80f);
             if (unlocked)
             {
-                g.Sprite(tt.Spr, sprX, cy + ch + 2, ssc, false, afford ? Col.WHITE : 0x73FFFFFF);
-                g.Text(cx + cw - 12, cy + 42, $"{tt.Cost}", ch < 110 ? 28 : 32, afford ? Col.GOLD : Col.BAD, Align.Right, -1, g.Title);
+                g.Sprite(tt.Spr, sprX, feet, ssc, false, afford ? Col.WHITE : 0x73FFFFFF);
+                g.Text(cx + cw - 14 * k, cy + 64 * k, $"{tt.Cost}", 60 * k, afford ? Col.GOLD : Col.BAD, Align.Right, -1, g.Title, 6 * k);
                 string nm = Data.T("name" + type);
-                float fs = 24, room = cw - (sprX - cx) - 40;
-                while (fs > 14 && g.Width(nm, fs) > room)
+                float fs = 44 * k;
+                while (fs > 16 && g.Width(nm, fs) > cw - 20)
                     fs--;
-                g.Text(cx + cw - 12, cy + ch - 18, nm, fs, Col.WHITE, Align.Right);
+                g.Text(cx, cy + ch - 16 * k, nm, fs, Col.WHITE, Align.Center, cw, null, 5 * k);
             }
             else
             {
-                g.Sprite(tt.Spr, cx + cw / 2, cy + ch + 2, ssc, false, 0x80000000);
-                g.Text(cx, cy + ch / 2 + 16, "?", 44, 0x80FFFFFF, Align.Center, cw, g.Title);
+                g.Sprite(tt.Spr, cx + cw / 2, feet, ssc, false, 0x80000000);
+                g.Text(cx, cy + ch / 2 + 28 * k, "?", 80 * k, 0x80FFFFFF, Align.Center, cw, g.Title);
             }
         }
-        // the buttons at the bottom: Next wave, then Speed and Pause side by side
-        float bw = pw - 3 - gap * 2, bx = x0 + 3 + gap;
-        float byPause = y0 + PF_H - gap - 72, byNext = byPause - gap - 84;
-        bool dim = st.WaveActive || st.GameOver != 0;
-        Button(g, "next", bx, byNext, bw, 84, Data.T("next_btn"), dim ? 0xFF2E2A3D : 0xFFB33326, dim ? 0x59FFFFFF : Col.WHITE, 32);
-        float hw = (bw - gap) / 2;
-        Button(g, "speed", bx, byPause, hw, 72, Data.T("speed_btn", speed), speed > 1 ? 0xFF8C6A14 : 0xFF38334D, Col.WHITE, 24);
-        Button(g, "pause", bx + hw + gap, byPause, hw, 72, Data.T("pause_btn"), 0xFF38334D, Col.WHITE, 24);
         // the info: what is under the cursor, or the chosen defender
-        float iy = y0 + gap + rows * (ch + gap) + 30, ibottom = byNext - gap;
+        float iy = y0 + gap + rows * (ch + gap) + 8, ibottom = btnTop - gap;
         string info, info2 = "";
         uint infoCol = Col.WHITE;
         var tw = cursorOn ? st.TowerAt[cursor.Y, cursor.X] : null;
@@ -798,21 +911,37 @@ public sealed class GameScreen : Screen
                 }
             }
         }
-        float fsz = 24;
-        int lines = info2 != "" ? (int)((ibottom - iy - 8) / Gfx.LineHeight(fsz)) : (int)((ibottom - iy + 20) / Gfx.LineHeight(fsz));
-        float ny = g.Multiline(bx, iy, info, bw, fsz, Col.WHITE, Align.Left, null, Math.Max(1, lines));
+        // as big as lets it all fit (up to 44)
+        float fsz = 44;
+        int Lines(float sz) => (int)((ibottom - iy) / Gfx.LineHeight(sz)) - (info2 != "" ? 1 : 0);
+        while (fsz > 22 && g.Wrap(info, bw, fsz).Count > Math.Max(1, Lines(fsz)))
+            fsz--;
+        float ny = g.Multiline(bx, iy + fsz, info, bw, fsz, Col.WHITE, Align.Left, null, Math.Max(1, Lines(fsz)));
         if (info2 != "")
-            g.Text(bx, Math.Min(ny + 4, ibottom), info2, fsz, infoCol);
+            g.Text(bx, Math.Min(ny, ibottom), info2, fsz, infoCol);
+    }
+
+    void NextButton(Gfx g, float x, float y, float w, float h)
+    {
+        bool dim = st.WaveActive || st.GameOver != 0;
+        Button(g, "next", x, y, w, h, Data.T("next_btn"), dim ? 0xFF2E2A3D : 0xFFB33326, dim ? 0x59FFFFFF : Col.WHITE, 48);
+    }
+
+    void SpeedPause(Gfx g, float x, float y, float w, float h)
+    {
+        const float gap = 12f;
+        Button(g, "speed", x, y, w, h, Data.T("speed_btn", speed), speed > 1 ? 0xFF8C6A14 : 0xFF38334D, Col.WHITE, 40);
+        Button(g, "pause", x + w + gap, y, w, h, Data.T("pause_btn"), 0xFF38334D, Col.WHITE, 40);
     }
 
     void Button(Gfx g, string id, float x, float y, float w, float h, string label, uint bgc, uint fg, float size)
     {
         buttons[id] = (x, y, w, h);
         bool on = pressed == id;
-        g.RoundRect(x + 4, y + 5, w, h, 14, 0x59000000);
-        g.RoundRect(x, y, w, h, 14, on ? Col.Lerp(bgc, Col.WHITE, 0.25f) : bgc);
-        g.RoundRectLine(x, y, w, h, 14, on ? Col.GOLD : 0x4DFFFFFF, 2.5f);
-        while (size > 14 && g.Width(label, size, g.Title) > w - 16)
+        g.RoundRect(x + 5, y + 6, w, h, 18, 0x59000000);
+        g.RoundRect(x, y, w, h, 18, on ? Col.Lerp(bgc, Col.WHITE, 0.25f) : bgc);
+        g.RoundRectLine(x, y, w, h, 18, on ? Col.GOLD : 0x4DFFFFFF, 3f);
+        while (size > 16 && g.Width(label, size, g.Title) > w - 20)
             size--;
         g.Text(x, y + h / 2 + size * 0.36f, label, size, fg, Align.Center, w, g.Title);
     }
@@ -834,8 +963,8 @@ public sealed class GameScreen : Screen
             for (int i = 0; i < 2; i++)
             {
                 string id = i == 0 ? "continue" : "quit";
-                Button(g, id, FX + PF_W / 2 - 330 + i * 340, by + 30, 320, 84, Data.T(i == 0 ? "continue" : "to_title"),
-                    i == 1 ? 0xFFD93326 : 0xFF267340, Col.WHITE, 30);
+                Button(g, id, FX + PF_W / 2 - 460 + i * 480, by + 36, 440, 112, Data.T(i == 0 ? "continue" : "to_title"),
+                    i == 1 ? 0xFFD93326 : 0xFF267340, Col.WHITE, 46);
             }
             return;
         }
@@ -847,35 +976,36 @@ public sealed class GameScreen : Screen
     /// returns its bottom edge</summary>
     float Box(Gfx g, List<string> lines)
     {
+        const float T = 72, L = 44;
         float w = 0;
         for (int i = 0; i < lines.Count; i++)
-            w = Math.Max(w, g.Width(lines[i], i == 0 ? 46 : 28, i == 0 ? g.Title : null));
-        w = Math.Min(w + 80, PF_W - 40);
-        float h = 44 + 58 + (lines.Count - 1) * 42;
-        float bx = FX + PF_W / 2 - w / 2, by = FY + PF_H / 2 - h / 2 - 60;
-        g.RoundRect(bx + 8, by + 8, w, h, 18, 0x59000000);
-        g.RoundRect(bx, by, w, h, 18, 0xF2143399);
-        g.RoundRectLine(bx, by, w, h, 18, Col.GOLD, 4f);
-        float y = by + 64;
+            w = Math.Max(w, g.Width(lines[i], i == 0 ? T : L, i == 0 ? g.Title : null));
+        w = Math.Min(w + 100, PF_W - 40);
+        float h = 150 + (lines.Count - 1) * 62;
+        float bx = FX + PF_W / 2 - w / 2, by = FY + PF_H / 2 - h / 2 - 90;
+        g.RoundRect(bx + 10, by + 10, w, h, 24, 0x59000000);
+        g.RoundRect(bx, by, w, h, 24, 0xF2143399);
+        g.RoundRectLine(bx, by, w, h, 24, Col.GOLD, 5f);
+        float y = by + 96;
         for (int i = 0; i < lines.Count; i++)
         {
             if (i == 0)
             {
-                float sz = 46;
-                while (sz > 26 && g.Width(lines[0], sz, g.Title) > w - 40)
+                float sz = T;
+                while (sz > 36 && g.Width(lines[0], sz, g.Title) > w - 50)
                     sz--;
-                g.Text(bx, y, lines[i], sz, Col.GOLD, Align.Center, w, g.Title, 8);
-                y += 52;
+                g.Text(bx, y, lines[i], sz, Col.GOLD, Align.Center, w, g.Title, 10);
+                y += 80;
             }
             else
             {
                 bool blink = st.GameOver != 0 && i == lines.Count - 1 && endWait > 1.2f;
                 uint col = blink ? Col.Alpha(Col.WHITE, 0.6f + 0.4f * MathF.Sin(time * 6f)) : Col.WHITE;
-                float sz = 28;
-                while (sz > 16 && g.Width(lines[i], sz) > w - 40)
+                float sz = L;
+                while (sz > 22 && g.Width(lines[i], sz) > w - 50)
                     sz--;
-                g.Text(bx + 20, y, lines[i], sz, col, Align.Center, w - 40);
-                y += 42;
+                g.Text(bx + 25, y, lines[i], sz, col, Align.Center, w - 50);
+                y += 62;
             }
         }
         return by + h;

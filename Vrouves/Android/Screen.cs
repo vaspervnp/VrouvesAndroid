@@ -23,6 +23,11 @@ public abstract class Screen
     public virtual void Up(float x, float y) { }
     public virtual void Cancel() { }
 
+    /// <summary>two fingers moved: the point under the old centre (cx0, cy0) goes to the new
+    /// centre (cx1, cy1), and the view grows by factor (the change in the fingers' spread).
+    /// Cancel() comes first, when the second finger goes down.</summary>
+    public virtual void Pinch(float cx0, float cy0, float cx1, float cy1, float factor) { }
+
     /// <summary>a key of a keyboard or game pad; true when it was used</summary>
     public virtual bool Key(Keycode k, KeyEvent e) => false;
 
